@@ -1,0 +1,37 @@
+:root {
+  --brand: #e9252c; /* HAL red (from logo) */
+  --brand-dark: #c21a21;
+  --ink: #221f1f; /* HAL charcoal (from logo) */
+  --tint: #fdeeee;
+  --surface: #f4f4f5;
+  --text: #221f1f;
+  --muted: #6b6566;
+  --bg: #f5f5f6;
+  --card: #fff;
+  --border: #dcdadb;
+  --error: #b42318;
+  --font: system-ui, 'Segoe UI', Roboto, sans-serif;
+
+  font: 15px/1.45 var(--font);
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+}

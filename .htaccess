@@ -1,0 +1,9 @@
+# Serve the built app: /procurement/ -> /procurement/dist/
+RewriteEngine On
+RewriteRule ^$ dist/ [R=302,L]
+
+# Keep project internals off the web
+RewriteRule ^(node_modules|src)(/|$) - [F,L]
+<FilesMatch "^(package(-lock)?\.json|vite\.config\.js|\.oxlintrc\.json)$">
+    Require all denied
+</FilesMatch>
