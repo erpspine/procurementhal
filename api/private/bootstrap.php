@@ -40,29 +40,53 @@ function db(): PDO
             submitted_at TEXT NOT NULL,
             ip TEXT
         );
-        CREATE TABLE IF NOT EXISTS items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
-            line_no INTEGER NOT NULL,
-            details TEXT NOT NULL,
-            specification TEXT NOT NULL,
-            uom TEXT NOT NULL,
-            qty REAL NOT NULL,
-            needed_month TEXT NOT NULL,
-            renewal_date TEXT,
-            currency TEXT NOT NULL,
-            unit_cost REAL NOT NULL,
-            vat_pct REAL NOT NULL,
-            vat_amount REAL NOT NULL,
-            total REAL NOT NULL,
-            priority TEXT NOT NULL,
-            reason TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_items_request ON items(request_id);
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT NOT NULL, attempted_at INTEGER NOT NULL);
     SQL);
+    $pdo->exec(items_ddl('IF NOT EXISTS items'));
+    migrate_items_nullable($pdo);
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_items_request ON items(request_id)');
     return $pdo;
+}
+
+// Specification, UOM, qty and cost are optional, so they (and the derived totals) may be NULL.
+function items_ddl(string $name): string
+{
+    return "CREATE TABLE $name (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
+        line_no INTEGER NOT NULL,
+        details TEXT NOT NULL,
+        specification TEXT,
+        uom TEXT,
+        qty REAL,
+        needed_month TEXT NOT NULL,
+        renewal_date TEXT,
+        currency TEXT NOT NULL,
+        unit_cost REAL,
+        vat_pct REAL NOT NULL,
+        vat_amount REAL,
+        total REAL,
+        priority TEXT NOT NULL,
+        reason TEXT NOT NULL
+    )";
+}
+
+// Databases created by the first version had NOT NULL on those columns: rebuild the table once.
+function migrate_items_nullable(PDO $pdo): void
+{
+    foreach ($pdo->query('PRAGMA table_info(items)')->fetchAll() as $col) {
+        if ($col['name'] === 'unit_cost' && (int)$col['notnull'] === 1) {
+            $pdo->beginTransaction();
+            $pdo->exec(items_ddl('items_new'));
+            $pdo->exec('INSERT INTO items_new SELECT id, request_id, line_no, details, specification, uom, qty, needed_month,
+                renewal_date, currency, unit_cost, vat_pct, vat_amount, total, priority, reason FROM items');
+            $pdo->exec('DROP TABLE items');
+            $pdo->exec('ALTER TABLE items_new RENAME TO items');
+            $pdo->commit();
+            return;
+        }
+    }
 }
 
 function setting(string $key): ?string
@@ -213,7 +237,7 @@ function fetch_rows(array $f): array
     foreach ($rows as &$r) {
         $r['line_no'] = (int)$r['line_no'];
         foreach (['qty', 'unit_cost', 'vat_pct', 'vat_amount', 'total'] as $k) {
-            $r[$k] = (float)$r[$k];
+            $r[$k] = $r[$k] === null ? null : (float)$r[$k];
         }
     }
     return $rows;

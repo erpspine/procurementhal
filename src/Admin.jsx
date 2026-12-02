@@ -100,9 +100,14 @@ function Dashboard({ email, onLogout }) {
   const stats = useMemo(() => {
     const totals = {}
     rows.forEach((r) => {
-      totals[r.currency] = (totals[r.currency] || 0) + r.total
+      totals[r.currency] = (totals[r.currency] || 0) + (r.total ?? 0)
     })
-    return { requests: new Set(rows.map((r) => r.ref)).size, items: rows.length, totals }
+    return {
+      requests: new Set(rows.map((r) => r.ref)).size,
+      items: rows.length,
+      unpriced: rows.filter((r) => r.total === null).length,
+      totals,
+    }
   }, [rows])
 
   const hasFilters = filters.from || filters.to || filters.department
@@ -152,6 +157,9 @@ function Dashboard({ email, onLogout }) {
       <div className="stats">
         <div className="stat"><span>Requests</span><strong>{stats.requests}</strong></div>
         <div className="stat"><span>Line items</span><strong>{stats.items}</strong></div>
+        {stats.unpriced > 0 && (
+          <div className="stat"><span>Not priced</span><strong>{stats.unpriced}</strong></div>
+        )}
         {Object.entries(stats.totals).map(([cur, t]) => (
           <div className="stat" key={cur}><span>Total ({cur})</span><strong>{money(t)}</strong></div>
         ))}
@@ -181,15 +189,15 @@ function Dashboard({ email, onLogout }) {
                     <td data-label="Department">{r.department}</td>
                     <td data-label="HOD">{r.hod_name}</td>
                     <td data-label="Details">{r.details}</td>
-                    <td data-label="Specification / Scope">{r.specification}</td>
-                    <td data-label="UOM">{r.uom}</td>
-                    <td data-label="Qty" className="num">{r.qty}</td>
+                    <td data-label="Specification / Scope">{r.specification || '—'}</td>
+                    <td data-label="UOM">{r.uom || '—'}</td>
+                    <td data-label="Qty" className="num">{r.qty ?? '—'}</td>
                     <td data-label="Needed">{r.needed_month}</td>
                     <td data-label="Renewal">{r.renewal_date || '—'}</td>
                     <td data-label="Currency">{r.currency}</td>
-                    <td data-label="Unit Cost" className="num">{money(r.unit_cost)}</td>
-                    <td data-label="VAT" className="num"><span>{money(r.vat_amount)} ({r.vat_pct}%)</span></td>
-                    <td data-label="Est. Total" className="num"><strong>{money(r.total)}</strong></td>
+                    <td data-label="Unit Cost" className="num">{r.unit_cost === null ? 'Not priced' : money(r.unit_cost)}</td>
+                    <td data-label="VAT" className="num"><span>{r.vat_amount === null ? '—' : `${money(r.vat_amount)} (${r.vat_pct}%)`}</span></td>
+                    <td data-label="Est. Total" className="num"><strong>{r.total === null ? '—' : money(r.total)}</strong></td>
                     <td data-label="Priority"><span className={`badge ${r.priority.toLowerCase()}`}>{r.priority}</span></td>
                     <td data-label="Reason / Project">{r.reason}</td>
                   </tr>

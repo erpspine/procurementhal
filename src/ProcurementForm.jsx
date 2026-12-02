@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import Swal from 'sweetalert2'
 import DepartmentSelect from './DepartmentSelect.jsx'
 import { api } from './api.js'
 import logo from './assets/hal-logo.png'
 
+const BRAND_RED = '#e9252c'
 const OTHER_DEPT = 'Others'
 const DEPARTMENTS = [
   'Sales & Marketing',
@@ -43,21 +45,35 @@ const newItem = (overrides = {}) => ({
   ...overrides,
 })
 
-const num = (v) => {
-  const n = parseFloat(v)
-  return Number.isFinite(n) ? n : 0
+// Accept "450,000" / "450 000" as well as "450000"
+const clean = (v) => String(v ?? '').replace(/[,\s]/g, '')
+const isNum = (v) => clean(v) !== '' && Number.isFinite(Number(clean(v)))
+const num = (v) => (isNum(v) ? Number(clean(v)) : 0)
+// Show "450000" as "450,000" (keeps any decimals as typed)
+const groupDigits = (v) => {
+  const c = clean(v)
+  if (!isNum(c)) return v
+  const [int, dec] = c.split('.')
+  return Number(int).toLocaleString('en-US') + (dec !== undefined ? `.${dec}` : '')
 }
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
+// Est. cost is optional: an item without a price is "not priced" and left out of totals.
+// A blank Qty counts as 1 (same rule as the server).
 function calcItem(item) {
-  const subtotal = num(item.qty) * num(item.estCost)
+  const priced = isNum(item.estCost)
+  const qtyBlank = clean(item.qty) === ''
+  const qty = qtyBlank ? 1 : num(item.qty)
+  const subtotal = priced ? qty * num(item.estCost) : 0
   const vatAmount = (subtotal * num(item.vat)) / 100
-  return { subtotal, vatAmount, total: subtotal + vatAmount }
+  return { priced, qtyBlank, subtotal, vatAmount, total: subtotal + vatAmount }
 }
 
 const fmt = (n, currency) =>
   `${currency} ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const NOT_PRICED = 'Not priced'
 
-const REQUIRED = ['details', 'specification', 'uom', 'qty', 'neededMonth', 'currency', 'estCost', 'priority', 'reason']
+const REQUIRED = ['details', 'neededMonth', 'currency', 'priority', 'reason']
 
 function validate(header, items) {
   const errors = {}
@@ -69,9 +85,14 @@ function validate(header, items) {
     REQUIRED.forEach((field) => {
       if (!String(item[field]).trim()) errors[`${item.id}.${field}`] = 'Required'
     })
-    if (item.qty && num(item.qty) <= 0) errors[`${item.id}.qty`] = 'Must be > 0'
-    if (item.estCost && num(item.estCost) < 0) errors[`${item.id}.estCost`] = 'Cannot be negative'
-    if (item.vat && (num(item.vat) < 0 || num(item.vat) > 100)) errors[`${item.id}.vat`] = '0–100'
+    const numeric = (field, check, msg) => {
+      if (!clean(item[field])) return
+      if (!isNum(item[field])) errors[`${item.id}.${field}`] = 'Enter a number'
+      else if (!check(num(item[field]))) errors[`${item.id}.${field}`] = msg
+    }
+    numeric('qty', (n) => n > 0, 'Must be > 0')
+    numeric('estCost', (n) => n >= 0, 'Cannot be negative')
+    numeric('vat', (n) => n >= 0 && n <= 100, '0–100')
   })
   return errors
 }
@@ -79,8 +100,13 @@ function validate(header, items) {
 function totalsByCurrency(items) {
   const totals = {}
   items.forEach((item) => {
-    const { subtotal, vatAmount, total } = calcItem(item)
-    const t = (totals[item.currency] ??= { subtotal: 0, vat: 0, total: 0 })
+    const { priced, subtotal, vatAmount, total } = calcItem(item)
+    const t = (totals[item.currency] ??= { subtotal: 0, vat: 0, total: 0, priced: 0, unpriced: 0 })
+    if (!priced) {
+      t.unpriced++
+      return
+    }
+    t.priced++
     t.subtotal += subtotal
     t.vat += vatAmount
     t.total += total
@@ -104,7 +130,7 @@ function Field({ label, error, required, className = '', as: Tag = 'label', chil
 function ItemCard({ item, index, errors, canRemove, collapsed, onToggle, onChange, onRemove, onDuplicate }) {
   const e = (f) => errors[`${item.id}.${f}`]
   const set = (field) => (ev) => onChange(item.id, field, ev.target.value)
-  const { vatAmount, total } = calcItem(item)
+  const { priced, qtyBlank, vatAmount, total } = calcItem(item)
   const hasErrors = Object.keys(errors).some((k) => k.startsWith(`${item.id}.`))
 
   return (
@@ -116,7 +142,7 @@ function ItemCard({ item, index, errors, canRemove, collapsed, onToggle, onChang
           <span className="item-title">Item {index + 1}</span>
           {collapsed && (
             <span className="item-summary">
-              {item.details || 'Untitled'} · {fmt(total, item.currency)}
+              {item.details || 'Untitled'} · {priced ? fmt(total, item.currency) : NOT_PRICED}
             </span>
           )}
         </button>
@@ -144,15 +170,15 @@ function ItemCard({ item, index, errors, canRemove, collapsed, onToggle, onChang
           </select>
         </Field>
 
-        <Field label="Specification or Scope" required error={e('specification')} className="span-3">
+        <Field label="Specification or Scope" error={e('specification')} className="span-3">
           <textarea rows={2} value={item.specification} onChange={set('specification')} placeholder="Technical specification or scope of work" />
         </Field>
 
-        <Field label="UOM" required error={e('uom')}>
+        <Field label="UOM" error={e('uom')}>
           <input list="uom-list" value={item.uom} onChange={set('uom')} placeholder="Pcs" />
         </Field>
-        <Field label="Qty" required error={e('qty')}>
-          <input type="number" inputMode="decimal" min="0" step="any" value={item.qty} onChange={set('qty')} />
+        <Field label="Qty" error={e('qty')}>
+          <input type="text" inputMode="decimal" value={item.qty} onChange={set('qty')} placeholder="1" />
         </Field>
         <Field label="Needed Month" required error={e('neededMonth')}>
           <input type="month" value={item.neededMonth} onChange={set('neededMonth')} />
@@ -168,20 +194,27 @@ function ItemCard({ item, index, errors, canRemove, collapsed, onToggle, onChang
             ))}
           </select>
         </Field>
-        <Field label="Est. Unit Cost" required error={e('estCost')}>
-          <input type="number" inputMode="decimal" min="0" step="any" value={item.estCost} onChange={set('estCost')} />
+        <Field label="Est. Unit Cost" error={e('estCost')}>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={item.estCost}
+            onChange={set('estCost')}
+            onBlur={() => onChange(item.id, 'estCost', groupDigits(item.estCost))}
+            placeholder="Leave blank if unknown"
+          />
         </Field>
 
         <Field label="VAT (%)" error={e('vat')}>
-          <input type="number" inputMode="decimal" min="0" max="100" step="any" value={item.vat} onChange={set('vat')} />
+          <input type="text" inputMode="decimal" value={item.vat} onChange={set('vat')} placeholder="0" />
         </Field>
         <div className="field computed">
           <span className="field-label">VAT Amount</span>
-          <output>{fmt(vatAmount, item.currency)}</output>
+          <output className={priced ? '' : 'not-priced'}>{priced ? fmt(vatAmount, item.currency) : '—'}</output>
         </div>
         <div className="field computed total span-sm-full">
-          <span className="field-label">Est. Total</span>
-          <output>{fmt(total, item.currency)}</output>
+          <span className="field-label">Est. Total{priced && qtyBlank ? ' (Qty 1)' : ''}</span>
+          <output className={priced ? '' : 'not-priced'}>{priced ? fmt(total, item.currency) : NOT_PRICED}</output>
         </div>
 
         <Field label="Reason / Project" required error={e('reason')} className="span-3">
@@ -198,9 +231,18 @@ function TotalsSummary({ items }) {
     <div className="totals">
       {Object.entries(totals).map(([cur, t]) => (
         <div key={cur} className="totals-row">
-          <span>Subtotal {fmt(t.subtotal, cur)}</span>
-          <span>VAT {fmt(t.vat, cur)}</span>
-          <strong>Total {fmt(t.total, cur)}</strong>
+          {t.priced > 0 ? (
+            <>
+              <span>Subtotal {fmt(t.subtotal, cur)}</span>
+              <span>VAT {fmt(t.vat, cur)}</span>
+              <strong>Total {fmt(t.total, cur)}</strong>
+            </>
+          ) : (
+            <strong>{cur}: {NOT_PRICED}</strong>
+          )}
+          {t.unpriced > 0 && t.priced > 0 && (
+            <span className="muted">+ {t.unpriced} item{t.unpriced > 1 ? 's' : ''} not priced</span>
+          )}
         </div>
       ))}
     </div>
@@ -232,20 +274,20 @@ function Review({ request, onNew }) {
           </thead>
           <tbody>
             {items.map((it, i) => {
-              const { vatAmount, total } = calcItem(it)
+              const { priced, vatAmount, total } = calcItem(it)
               return (
                 <tr key={it.id}>
                   <td data-label="#" className="row-no">{i + 1}</td>
                   <td data-label="Details" className="row-title">{it.details}</td>
-                  <td data-label="Specification / Scope">{it.specification}</td>
-                  <td data-label="UOM">{it.uom}</td>
-                  <td data-label="Qty" className="num">{it.qty}</td>
+                  <td data-label="Specification / Scope">{it.specification || '—'}</td>
+                  <td data-label="UOM">{it.uom || '—'}</td>
+                  <td data-label="Qty" className="num">{it.qty || '—'}</td>
                   <td data-label="Needed">{it.neededMonth}</td>
                   <td data-label="Renewal">{it.renewalDate || '—'}</td>
                   <td data-label="Currency">{it.currency}</td>
-                  <td data-label="Est. Unit Cost" className="num">{num(it.estCost).toLocaleString()}</td>
-                  <td data-label="VAT" className="num">{vatAmount.toLocaleString(undefined, { maximumFractionDigits: 2 })} ({it.vat || 0}%)</td>
-                  <td data-label="Est. Total" className="num"><strong>{total.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong></td>
+                  <td data-label="Est. Unit Cost" className="num">{priced ? num(it.estCost).toLocaleString() : NOT_PRICED}</td>
+                  <td data-label="VAT" className="num">{priced ? `${vatAmount.toLocaleString(undefined, { maximumFractionDigits: 2 })} (${it.vat || 0}%)` : '—'}</td>
+                  <td data-label="Est. Total" className="num"><strong>{priced ? total.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'}</strong></td>
                   <td data-label="Priority"><span className={`badge ${it.priority.toLowerCase()}`}>{it.priority}</span></td>
                   <td data-label="Reason / Project">{it.reason}</td>
                 </tr>
@@ -276,6 +318,7 @@ export default function ProcurementForm() {
   const [errors, setErrors] = useState({})
   const [submitted, setSubmitted] = useState(null)
   const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [serverError, setServerError] = useState('')
   const [collapsed, setCollapsed] = useState(() => new Set())
 
@@ -333,24 +376,54 @@ export default function ProcurementForm() {
 
   const handleSubmit = async (ev) => {
     ev.preventDefault()
-    if (submitting) return
+    // ref guard blocks a double tap even before React re-renders the disabled button
+    if (submittingRef.current) return
     setServerError('')
     const errs = validate(header, items)
     if (Object.keys(errs).length) return showErrors(errs)
     setErrors({})
 
+    submittingRef.current = true
     setSubmitting(true)
+    // blocking loader: no clicks, Esc or outside taps until the server answers
+    Swal.fire({
+      title: 'Submitting request…',
+      text: 'Please wait and do not close this page.',
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      showConfirmButton: false,
+      didOpen: () => Swal.showLoading(),
+    })
     try {
       const res = await api.submit({
         department: departmentName(header),
         hodName: header.hodName,
         requestDate: header.requestDate,
-        items: items.map(({ id: _id, ...rest }) => rest),
+        items: items.map(({ id: _id, ...rest }) => ({
+          ...rest,
+          qty: clean(rest.qty),
+          estCost: clean(rest.estCost),
+          vat: clean(rest.vat),
+        })),
       })
       setSubmitted({ header, items, ref: res.ref, submittedAt: res.submittedAt })
       window.scrollTo({ top: 0 })
+      Swal.fire({
+        icon: 'success',
+        title: 'Request submitted!',
+        html: `Your reference number is<br><b class="swal-ref">${esc(res.ref)}</b><br>Please keep it for follow-up.`,
+        confirmButtonText: 'OK',
+        confirmButtonColor: BRAND_RED,
+      })
     } catch (err) {
       setServerError(err.message)
+      const failed = Swal.fire({
+        icon: 'error',
+        title: 'Submission failed',
+        text: err.message,
+        confirmButtonText: 'OK',
+        confirmButtonColor: BRAND_RED,
+      })
       if (err.fields) {
         // map server keys like "items.0.qty" to the form's "<itemId>.qty"
         const mapped = {}
@@ -360,9 +433,11 @@ export default function ProcurementForm() {
           else if (key === 'department') mapped[header.department === OTHER_DEPT ? 'departmentOther' : 'department'] = msg
           else mapped[key] = msg
         })
-        showErrors(mapped)
+        setErrors(mapped)
+        failed.then(() => showErrors(mapped)) // focus the first bad field once the alert closes
       }
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
@@ -457,7 +532,7 @@ export default function ProcurementForm() {
             <div className="action-bar-total">
               <span>{items.length} item{items.length > 1 ? 's' : ''}</span>
               {Object.entries(grandTotals).map(([cur, t]) => (
-                <strong key={cur}>{fmt(t.total, cur)}</strong>
+                <strong key={cur}>{t.priced > 0 ? fmt(t.total, cur) : `${cur} ${NOT_PRICED.toLowerCase()}`}</strong>
               ))}
             </div>
             <div className="action-bar-buttons">

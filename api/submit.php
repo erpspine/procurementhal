@@ -21,6 +21,11 @@ $required = function (string $field, string $value, int $max) use (&$errors) {
         $errors[$field] = "Max $max characters";
     }
 };
+$optional = function (string $field, string $value, int $max) use (&$errors) {
+    if (mb_strlen($value) > $max) {
+        $errors[$field] = "Max $max characters";
+    }
+};
 
 $department = $str($in['department'] ?? '', 120);
 $hodName = $str($in['hodName'] ?? '', 120);
@@ -58,8 +63,8 @@ foreach (array_values($itemsIn) as $i => $it) {
         'reason' => $str($it['reason'] ?? '', 2000),
     ];
     $required($p . 'details', $row['details'], 255);
-    $required($p . 'specification', $row['specification'], 2000);
-    $required($p . 'uom', $row['uom'], 40);
+    $optional($p . 'specification', $row['specification'], 2000);
+    $optional($p . 'uom', $row['uom'], 40);
     $required($p . 'reason', $row['reason'], 2000);
     if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $row['needed_month'])) {
         $errors[$p . 'neededMonth'] = 'Invalid month';
@@ -74,26 +79,38 @@ foreach (array_values($itemsIn) as $i => $it) {
         $errors[$p . 'priority'] = 'Invalid priority';
     }
 
-    $qty = $it['qty'] ?? null;
-    $cost = $it['estCost'] ?? null;
-    $vat = ($it['vat'] ?? '') === '' ? 0 : $it['vat'];
-    if (!is_numeric($qty) || $qty <= 0 || $qty > 1e9) {
+    // accept "450,000" as well as 450000
+    $plain = function ($v) {
+        return is_string($v) ? str_replace([',', ' '], '', $v) : $v;
+    };
+    $blank = function ($v) {
+        return $v === null || $v === '';
+    };
+    // Qty and cost are optional (prices are not always known)
+    $qty = $plain($it['qty'] ?? null);
+    $cost = $plain($it['estCost'] ?? null);
+    $vat = $plain($it['vat'] ?? '');
+    $vat = $blank($vat) ? 0 : $vat;
+    if (!$blank($qty) && (!is_numeric($qty) || $qty <= 0 || $qty > 1e9)) {
         $errors[$p . 'qty'] = 'Must be > 0';
     }
-    if (!is_numeric($cost) || $cost < 0 || $cost > 1e13) {
+    if (!$blank($cost) && (!is_numeric($cost) || $cost < 0 || $cost > 1e13)) {
         $errors[$p . 'estCost'] = 'Invalid amount';
     }
     if (!is_numeric($vat) || $vat < 0 || $vat > 100) {
         $errors[$p . 'vat'] = '0–100';
     }
 
-    if (is_numeric($qty) && is_numeric($cost) && is_numeric($vat)) {
-        // totals are recalculated here, never trusted from the browser
-        $subtotal = round((float)$qty * (float)$cost, 2);
-        $row['qty'] = (float)$qty;
-        $row['unit_cost'] = (float)$cost;
-        $row['vat_pct'] = (float)$vat;
-        $row['vat_amount'] = round($subtotal * (float)$vat / 100, 2);
+    // totals are recalculated here, never trusted from the browser.
+    // No cost -> not priced (VAT amount and total stay empty). Blank qty counts as 1.
+    $row['qty'] = $blank($qty) || !is_numeric($qty) ? null : (float)$qty;
+    $row['unit_cost'] = $blank($cost) || !is_numeric($cost) ? null : (float)$cost;
+    $row['vat_pct'] = is_numeric($vat) ? (float)$vat : 0.0;
+    $row['vat_amount'] = null;
+    $row['total'] = null;
+    if ($row['unit_cost'] !== null) {
+        $subtotal = round(($row['qty'] ?? 1) * $row['unit_cost'], 2);
+        $row['vat_amount'] = round($subtotal * $row['vat_pct'] / 100, 2);
         $row['total'] = round($subtotal + $row['vat_amount'], 2);
     }
     $row['renewal_date'] = $row['renewal_date'] ?: null;

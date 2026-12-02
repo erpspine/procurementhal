@@ -695,3 +695,28 @@ table {
     flex: 0 0 auto;
   }
 }
+
+/* ---------- SweetAlert (HAL theme) ---------- */
+.swal2-popup {
+  font-family: var(--font);
+  border-radius: 12px;
+}
+.swal2-title {
+  color: var(--ink);
+}
+.swal2-loader {
+  border-color: var(--brand) transparent var(--brand) transparent;
+}
+.swal-ref {
+  display: inline-block;
+  margin: 6px 0;
+  font-size: 1.35rem;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.computed output.not-priced {
+  color: var(--muted);
+  font-weight: 600;
+  font-style: italic;
+}
